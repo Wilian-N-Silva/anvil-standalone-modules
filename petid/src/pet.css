@@ -1,0 +1,24 @@
+/* Complementos do Pet ID Studio sobre style.css */
+a.rail-button { text-decoration: none; }
+.pet-shapes button svg { width: 38px; height: 40px; }
+.pet-shapes button svg path { fill: currentColor; fill-opacity: .16; stroke: currentColor; stroke-width: .9; fill-rule: evenodd; }
+.pet-shapes button small { font-size: 7px; letter-spacing: .08em; opacity: .7; }
+.pet-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.pet-num { display: flex; flex-direction: column; gap: 5px; font-size: 9px; color: #5f625b; margin-bottom: 10px; }
+.pet-num input { border: 1px solid #d6cec5; border-radius: 5px; padding: 7px 8px; background: transparent; font-size: 11px; width: 100%; }
+.pet-num input:invalid { border-color: #b3261e; }
+.pet-input { width: 100%; border: 1px solid #d6cec5; border-radius: 6px; padding: 10px; background: transparent; font-size: 13px; }
+.pet-name { font-size: 20px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+.pet-name.keep { text-transform: none; }
+.pet-report { margin: 14px 0 4px; border-top: 1px solid #ded6cc; padding-top: 12px; font-size: 9px; line-height: 1.65; color: #4e524c; }
+.pet-report h4 { margin: 0 0 6px; font-size: 9px; letter-spacing: .14em; color: #787b76; }
+.pet-report ul { list-style: none; margin: 0; padding: 0; }
+.pet-report li { display: flex; gap: 6px; align-items: flex-start; }
+.pet-report li b { width: 10px; flex: none; }
+.pet-report li.bad b { color: #b3261e; }
+.pet-report li.ok b { color: #3b7a4a; }
+.pet-pause { margin: 10px 0; padding: 10px 12px; border-radius: 6px; background: #1c2020; color: #e7e1da; font-size: 10px; line-height: 1.6; }
+.pet-pause strong { font-size: 15px; display: block; }
+.pet-fix { margin-top: 8px; }
+.pet-table { width: 100%; border-collapse: collapse; font-size: 9px; }
+.pet-table td, .pet-table th { border-bottom: 1px solid #e0d8ce; padding: 5px 4px; text-align: left; }
