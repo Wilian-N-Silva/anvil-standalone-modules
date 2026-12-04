@@ -13,28 +13,29 @@ const mesh = (p: Part) => {
   return `<mesh><vertices>${v.join('')}</vertices><triangles>${t.join('')}</triangles></mesh>`;
 };
 
-export type PlateTag = { name: string; result: PetBuildResult };
+import { planPlates, type PlateTag } from './plates';
+export { planPlates, type PlateTag } from './plates';
 
 /** Distribui as placas em grade nas mesas; cada mesa vira um 3MF com um objeto (multipeça) por plaquinha. */
 export function plates(tags: PlateTag[], bed: number, gap = 5) {
-  const cw = Math.max(...tags.map(t => t.result.size[0])) + gap, ch = Math.max(...tags.map(t => t.result.size[1])) + gap;
-  const cols = Math.max(1, Math.floor((bed - 10) / cw)), rows = Math.max(1, Math.floor((bed - 10) / ch)), per = cols * rows;
-  const out: { file: string; bytes: Uint8Array; names: string[] }[] = [];
-  for (let start = 0, n = 1; start < tags.length; start += per, n++) {
-    const group = tags.slice(start, start + per);
+  const out: { file: string; bytes: Uint8Array; names: string[]; indices: number[] }[] = [];
+  for (const plate of planPlates(tags, bed, gap)) {
+    const group = plate.placements.map(p => tags[p.index]);
+    const n = out.length + 1;
     const colors = [...new Set(group.flatMap(t => t.result.parts.map(p => p.color.toUpperCase())))];
     let id = 2; const objects: string[] = [], items: string[] = [];
-    const ox = (bed - Math.min(group.length, cols) * cw) / 2 + cw / 2, oy = (bed - Math.ceil(group.length / cols) * ch) / 2 + ch / 2;
     group.forEach((t, i) => {
+      const placement = plate.placements[i];
+      const label = `${String(placement.index + 1).padStart(3, '0')} · ${t.orderId || t.name}`;
       const ids: number[] = [];
-      for (const p of t.result.parts) { objects.push(`<object id="${id}" type="model" name="${xml(`${t.name} · ${p.name}`)}" pid="1" pindex="${colors.indexOf(p.color.toUpperCase())}">${mesh(p)}</object>`); ids.push(id++); }
-      objects.push(`<object id="${id}" type="model" name="${xml(t.name)}"><components>${ids.map(k => `<component objectid="${k}"/>`).join('')}</components></object>`);
-      const x = ox + (i % cols) * cw, y = oy + Math.floor(i / cols) * ch;
-      items.push(`<item objectid="${id}" transform="1 0 0 0 1 0 0 0 1 ${x.toFixed(3)} ${y.toFixed(3)} 0"/>`); id++;
+      for (const p of t.result.parts) { objects.push(`<object id="${id}" type="model" name="${xml(`${label} · ${p.name}`)}" pid="1" pindex="${colors.indexOf(p.color.toUpperCase())}">${mesh(p)}</object>`); ids.push(id++); }
+      objects.push(`<object id="${id}" type="model" name="${xml(label)}"><components>${ids.map(k => `<component objectid="${k}"/>`).join('')}</components></object>`);
+      items.push(`<item objectid="${id}" transform="1 0 0 0 1 0 0 0 1 ${placement.tx.toFixed(5)} ${placement.ty.toFixed(5)} ${placement.tz.toFixed(5)}"/>`); id++;
+
     });
     const model = `<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="pt-BR" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Application">Anvil Pet ID Studio</metadata><metadata name="Title">Placa ${n}</metadata><resources><basematerials id="1">${colors.map((c, i) => `<base name="Cor ${i + 1}" displaycolor="${c}FF"/>`).join('')}</basematerials>${objects.join('')}</resources><build>${items.join('')}</build></model>`;
     out.push({
-      file: `placa-${String(n).padStart(2, '0')}.3mf`, names: group.map(t => t.name),
+      file: plate.file, names: group.map(t => t.name), indices: plate.placements.map(p => p.index),
       bytes: zipSync({
         '[Content_Types].xml': strToU8('<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'),
         '_rels/.rels': strToU8('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'),
@@ -45,26 +46,21 @@ export function plates(tags: PlateTag[], bed: number, gap = 5) {
   return out;
 }
 
-const csv = (v: unknown) => { const s = String(v ?? ''); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+const csv = (v: unknown) => { const raw = String(v ?? ''); const s = /^[=+@\-\t\r]/.test(raw) ? `'${raw}` : raw; return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
 /** ZIP de lote: placas 3MF prontas (uma pausa por placa), arquivos individuais e manifesto para o pedido. */
 export function batchZip(tags: (PlateTag & { url: string })[], bed: number, individual: '3mf' | 'stl' | 'none') {
   const files: Record<string, Uint8Array> = {};
   const plateList = plates(tags, bed);
   for (const p of plateList) files[p.file] = p.bytes;
-  const rows = [['nome', 'url_nfc_qr', 'formato', 'tamanho', 'fixacao', 'dimensoes_mm', 'letra_mm', 'qr', 'placa', 'pausa_camada', 'pausa_z_mm', 'arquivo', 'primeira_camada_aberta', 'ultima_camada_aberta'].join(';')];
+  const rows = [['nome', 'url_nfc_qr', 'formato', 'tamanho', 'fixacao', 'dimensoes_mm', 'letra_mm', 'qr', 'placa', 'pausa_camada', 'pausa_z_mm', 'arquivo', 'primeira_camada_aberta', 'ultima_camada_aberta', 'item', 'pedido', 'preset', 'material', 'avisos'].join(';')];
   tags.forEach((t, i) => {
     const P = t.result.pet, base = `${String(i + 1).padStart(3, '0')}-${filename(t.name)}`;
     let file = '';
     if (individual === '3mf') { file = `individuais/${base}.3mf`; files[file] = threeMF(t.result, t.name); }
     if (individual === 'stl') { file = `individuais/${base}.stl`; files[file] = stl(t.result.solid); }
-    let remaining = i;
-    const plate = plateList.find(p => {
-      if (remaining < p.names.length) return true;
-      remaining -= p.names.length;
-      return false;
-    })?.file ?? '';
-    rows.push([t.name, t.url, `${P.code} ${P.label}`, P.size, P.mount === 'ring' ? 'argola' : 'passante', t.result.size.map(v => v.toFixed(1)).join('x'), P.text.height.toFixed(1), P.qr ? `v${P.qr.version}` : 'não', plate, P.pause.layer, P.pause.z.toFixed(2), file, P.pause.firstOpenLayer, P.pause.layer - 1].map(csv).join(';'));
+    const plate = plateList.find(p => p.indices.includes(i))!.file;
+    rows.push([t.name, t.url, `${P.code} ${P.label}`, P.size, P.mount === 'ring' ? 'argola' : 'passante', t.result.size.map(v => v.toFixed(1)).join('x'), P.text.height.toFixed(1), P.qr ? `v${P.qr.version}` : 'não', plate, P.pause.layer, P.pause.z.toFixed(2), file, P.pause.firstOpenLayer, P.pause.layer - 1, String(i + 1).padStart(3, '0'), t.orderId, t.preset, t.material, t.result.warnings.join(' | ')].map(csv).join(';'));
   });
   const P0 = tags[0].result.pet;
   const sharedLayers = tags.every(({ result: { pet: { pause } } }) =>
@@ -73,10 +69,16 @@ export function batchZip(tags: (PlateTag & { url: string })[], bed: number, indi
   const layerGuide = sharedLayers
     ? `${nfcLayerInstructions(P0.pause)} Configure a primeira camada com ${P0.pause.firstLayerHeight.toLocaleString('pt-BR')} mm e as demais com ${P0.pause.layerHeight.toLocaleString('pt-BR')} mm.`
     : 'Confira as camadas de cada peça no manifesto. A coluna pausa_camada indica a primeira camada de cobertura. Programe a pausa antes dela.';
+  for (const plate of plateList) {
+    const sample = tags[plate.indices[0]].result.pet;
+    files[plate.file.replace('.3mf', '-instrucoes.txt')] = strToU8(
+      `${plate.file}\n${nfcLayerInstructions(sample.pause)}\nPrimeira camada ${sample.pause.firstLayerHeight} mm; demais ${sample.pause.layerHeight} mm.\n` +
+      plate.indices.map(i => `${String(i + 1).padStart(3, '0')} · ${tags[i].orderId ?? ''} · ${tags[i].name}`).join('\n'));
+  }
   files['manifesto.csv'] = strToU8('﻿' + rows.join('\r\n'));
   files['LEIA-ME.txt'] = strToU8(`RUFMANE PET ID — LOTE DE ${tags.length} PEÇAS\n\n` +
     `1. Grave e confira a URL de cada inlay ANTES de imprimir (coluna url_nfc_qr do manifesto).\n` +
-    `2. Abra uma placa (placa-XX.3mf) no Bambu Studio e associe as cores aos filamentos.\n` +
+    `2. Abra uma placa (placa-XX.3mf) no Bambu Studio e associe as cores aos filamentos. Consulte o arquivo de instruções de cada placa. As peças são agrupadas por pausa, perfil de camadas, orientação de impressão e material.\n` +
     `3. ${layerGuide}\n` +
     `4. Na pausa, insira cada inlay na peça correspondente (o nome está visível na prévia de camadas), sem saliência, e retome.\n` +
     `5. Teste a leitura NFC/QR de todas as peças após a impressão.\n\n` +

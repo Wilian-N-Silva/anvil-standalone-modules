@@ -43,6 +43,8 @@ export function parseLogo(source: string, name: string): Logo {
       points+=areas.flat(2).length;
       clips.push(areas);
     }
+    const node=path.userData?.node as Element|undefined;
+    const label=node?.getAttribute('id') || `Região ${regions.length+1}`;
     const style = path.userData?.style;
     if (Number(style?.opacity ?? 1) === 0 || style?.visibility === 'hidden' || style?.display === 'none') continue;
     if (style?.fill !== 'none' && Number(style?.fillOpacity ?? 1) > 0) {
@@ -50,7 +52,7 @@ export function parseLogo(source: string, name: string): Logo {
       // subpaths by bounding-box scanlines can misidentify concave PNG holes.
       const polygons:Polygons=path.subPaths.map(p=>p.getPoints(16).map(v=>[v.x,-v.y]));
       points += polygons.reduce((n,r)=>n+r.length,0);
-      regions.push({polygons, color:'#'+path.color.getHexString(),clips,fillRule:style?.fillRule==='evenodd'?'EvenOdd':'NonZero'});
+      regions.push({label,polygons, color:'#'+path.color.getHexString(),clips,fillRule:style?.fillRule==='evenodd'?'EvenOdd':'NonZero'});
     }
     if (style?.stroke && style.stroke !== 'none' && Number(style.strokeOpacity ?? 1) > 0) {
       for (const sub of path.subPaths) {
@@ -60,7 +62,7 @@ export function parseLogo(source: string, name: string): Logo {
         const polygons: Polygons=[];
         for(let i=0;i<pos.count;i+=3) polygons.push([0,1,2].map(j=>[pos.getX(i+j),-pos.getY(i+j)]));
         points += pos.count;
-        regions.push({polygons,color:'#'+new Color(style.stroke).getHexString(),clips});
+        regions.push({label,polygons,color:'#'+new Color(style.stroke).getHexString(),clips});
         geometry.dispose();
       }
     }

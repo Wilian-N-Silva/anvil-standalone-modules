@@ -7,7 +7,7 @@ export class PetEngine {
   private next = 0;
   private pending = new Map<number, { resolve: (r: PetBuildResult) => void; reject: (e: Error) => void }>();
   constructor() {
-    this.worker.onmessage = ({ data }) => { const job = this.pending.get(data.id); this.pending.delete(data.id); if (data.error) job?.reject(Error(data.error)); else job?.resolve(data.result); };
+    this.worker.onmessage = ({ data }) => { const job = this.pending.get(data.id); this.pending.delete(data.id); if (data.error) job?.reject(Object.assign(Error(data.error),{preview:data.preview})); else job?.resolve(data.result); };
     this.worker.onerror = e => { for (const p of this.pending.values()) p.reject(Error(e.message)); this.pending.clear(); };
   }
   async build(design: PetDesign): Promise<PetBuildResult> {

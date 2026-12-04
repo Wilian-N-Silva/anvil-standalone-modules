@@ -51,7 +51,7 @@ describe('Pet ID · catálogo M', () => {
     expect(r.warnings[0]).toContain(`Pause após a camada ${covers - 1}`);
     const files = unzipSync(batchZip([{ name: 'THOR', url: '', result: r }], 180, 'none'));
     expect(strFromU8(files['LEIA-ME.txt'])).toContain(r.warnings[0]);
-    expect(strFromU8(files['manifesto.csv']).trimEnd().split('\r\n')[1]).toMatch(new RegExp(`;${opens};${covers - 1}$`));
+    expect(strFromU8(files['manifesto.csv']).trimEnd().split('\r\n')[1]).toMatch(new RegExp(`;${opens};${covers - 1};`));
   });
 });
 

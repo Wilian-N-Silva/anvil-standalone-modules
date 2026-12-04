@@ -31,13 +31,14 @@ export interface PetParams {
   nfcIcon: 'none' | 'back' | 'front'; nfcIconSize: number;
   /** Posição do símbolo na frente: auto tenta acima, ao lado e abaixo do nome. */
   nfcFrontPos: 'auto' | 'above' | 'side' | 'below';
+  textOrientation: 'auto' | 'horizontal' | 'vertical';
   /** Envelope personalizado (0 = usar catálogo). Útil para revisão técnica. */
   customW: number; customH: number;
   // Entradas internas
   scaleP: number;
   thickness: number; edgeRadius: number;
   hole: number; ligament: number;
-  tagShape: 'rect' | 'round'; tagW: number; tagH: number; tagT: number;
+  tagCorner:number; tagShape: 'rect' | 'round'; tagW: number; tagH: number; tagT: number;
   clearXY: number; clearZ: number; floor: number; cover: number; cavityMargin: number;
   /** flush = embutido em 2ª cor; raised = relevo; engraved = gravado (rebaixo sem cor). */
   textMode: 'flush' | 'raised' | 'engraved';
@@ -54,11 +55,12 @@ export const petDefaults: PetParams = {
   shape: 'circle', size: 'M', qr: false, url: '', uppercase: true,
   mount: 'ring', strapW: 15, strapT: 2, strapDir: 'vertical', strapFit: 'grow',
   nfcIcon: 'front', nfcIconSize: 7, nfcFrontPos: 'auto',
+  textOrientation: 'auto',
   customW: 0, customH: 0,
   scaleP: .85,
   thickness: 3.6, edgeRadius: .8,
   hole: 4, ligament: 2.5,
-  tagShape: 'rect', tagW: 20, tagH: 10, tagT: .5,
+  tagCorner:0, tagShape: 'rect', tagW: 20, tagH: 10, tagT: .5,
   clearXY: .25, clearZ: .2, floor: 1, cover: .8, cavityMargin: 2,
   effect: 'straight', arch: 40, icon: 'none', iconPosition: 'before', iconColor: 'text',
   border: 'none', borderWidth: 1, borderInset: 1.2, edgeStyle: 'round',
@@ -72,7 +74,7 @@ export const petLimits = {
   nfcIconSize: [5, 14], customW: [0, 80], customH: [0, 80], scaleP: [.6, 1],
   thickness: [2.4, 6], edgeRadius: [0, 1.2],
   hole: [2.5, 8], ligament: [1.5, 5],
-  tagW: [8, 40], tagH: [5, 30], tagT: [.1, 2],
+  tagCorner:[0,15], tagW: [8, 40], tagH: [5, 30], tagT: [.1, 2],
   clearXY: [0, 1], clearZ: [0, 1], floor: [.4, 3], cover: [.4, 3], cavityMargin: [1, 5],
   arch: [-150, 150], borderWidth: [.6, 3], borderInset: [.6, 4], textOffset: [-15, 15], textMax: [1.5, 12], textMin: [1.5, 10], textDepth: [.16, 1.2], textMargin: [.8, 4], textSpacing: [0, 2],
   qrModule: [.4, 1.5], qrMinModule: [.4, 1.5], qrDepth: [.16, 1],
@@ -84,8 +86,10 @@ export function validatePet(input: unknown): PetParams {
   const p = { ...petDefaults, nfcIcon: 'none', ...(input && typeof input === 'object' ? input : {}) } as PetParams;
   if (!petShapes.includes(p.shape)) throw Error('Formato de Pet ID inválido.');
   if (!['P', 'M'].includes(p.size)) throw Error('Tamanho de Pet ID inválido.');
+  if(p.tagShape==='rect'&&p.tagCorner>Math.min(p.tagW,p.tagH)/2)throw Error('Raio NFC maior que metade do menor lado.');
   if (!['rect', 'round'].includes(p.tagShape)) throw Error('Formato de inlay inválido.');
   const choices: Record<string, string[]> = {
+    textOrientation: ['auto', 'horizontal', 'vertical'],
     nfcIcon: ['none', 'back', 'front'], nfcFrontPos: ['auto', 'above', 'side', 'below'], textMode: ['flush', 'raised', 'engraved'], effect: ['straight', 'arch'], icon: ['none', 'paw', 'heart', 'star', 'bone'],
     iconPosition: ['before', 'after', 'both', 'above'], iconColor: ['text', 'border'], border: ['none', 'inlay', 'raised', 'groove'], edgeStyle: ['round', 'chamfer', 'flat'],
   };
@@ -111,7 +115,7 @@ export interface PetReport {
   mount: 'ring' | 'strap'; faceDown: boolean;
   cavity: { x: number; y: number; rotated: boolean; slack: number; top: number; bottom: number };
   pause: { firstOpenLayer: number; layer: number; z: number; cavityTop: number; layerHeight: number; firstLayerHeight: number };
-  text: { height: number; y: number; value: string };
+  text: { height: number; y: number; value: string; rotation: number };
   qr: { version: number; module: number; side: number; inverted: boolean } | null;
   checks: PetCheck[];
 }

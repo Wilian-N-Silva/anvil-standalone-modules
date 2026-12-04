@@ -1,3 +1,4 @@
+import { nfcPoints, type NfcGuide } from '../../shared/nfc';
 import opentype from 'opentype.js';
 import { ShapePath } from 'three';
 import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
@@ -31,11 +32,13 @@ function placeCavity(c: Ctx, p: PetParams, w: number, h: number) {
   let face = o.body;
   if (o.hole) face = c.own(face.subtract(c.circle(p.hole / 2 + p.ligament, ...o.hole)));
   const yc = centroid(face.toPolygons() as P2[][])[1];
+  let attempted:{x:number;y:number;rotated:boolean;slack:number}|null=null;
   const cands: { x: number; y: number; rotated: boolean; slack: number }[] = [];
   for (const rotated of p.tagShape === 'round' ? [false] : [false, true]) {
     const cw = rotated ? cs.h : cs.w, ch = rotated ? cs.w : cs.h;
     for (let y = -h / 2; y <= h / 2; y += .25) {
       const slack = p.tagShape === 'round' ? circleSlack(polys, [0, y], cs.w / 2) : rectSlack(polys, rectAt(0, y, cw, ch));
+      if(!attempted||slack>attempted.slack)attempted={x:0,y,rotated,slack};
       if (slack >= 0) cands.push({ x: 0, y, rotated, slack });
     }
   }
@@ -45,7 +48,7 @@ function placeCavity(c: Ctx, p: PetParams, w: number, h: number) {
     const score = (k: typeof cands[0]) => Math.min(k.slack, .8) * 4 - Math.abs(k.y - yc) * .5 - (k.rotated ? .6 : 0);
     best = cands.reduce((a, b) => score(b) > score(a) ? b : a);
   }
-  return { outline: o, cavity: best, yc };
+  return { outline: o, cavity: best, attempted, yc };
 }
 
 /** Faixa vertical onde o passante (largura total) assenta inteiro no verso. */
@@ -234,7 +237,8 @@ export function buildPetTag(api: ManifoldToplevel, input: PetDesign, fontBytes: 
       ? slab(plan, T, { r: p.edgeRadius, style: p.edgeStyle }, { r: 0, style: 'flat' })
       : slab(plan, T, { r: Math.min(p.edgeRadius, .6), style: 'round' }, { r: p.edgeStyle === 'flat' ? 0 : p.frontChamfer, style: 'chamfer' });
     if (!ring && p.edgeStyle === 'round') warnings.push('Face na mesa: a borda frontal usa chanfro (arredondado exigiria suporte).');
-    const cavCS = p.tagShape === 'round' ? c.circle(cs.w / 2, cav.x, cav.y) : c.rect(cav.rotated ? cs.h : cs.w, cav.rotated ? cs.w : cs.h, cav.x, cav.y);
+    const guide:NfcGuide={shape:p.tagShape,width:cav.rotated?cs.h:cs.w,height:cav.rotated?cs.w:cs.h,corner:p.tagCorner+p.clearXY,radius:cs.w/2,x:cav.x,y:cav.y,margin:p.cavityMargin,bottom:cavBot,top:cavTop,valid:true};
+    const cavCS = c.poly([nfcPoints(guide)]);
     body = c.own(body.subtract(c.extrude(cavCS, cavTop - cavBot, cavBot)));
 
     // ---------- Borda decorativa ----------
@@ -281,7 +285,8 @@ export function buildPetTag(api: ManifoldToplevel, input: PetDesign, fontBytes: 
     let rb = flat.bounds();
     const minScale = p.textMin / 10;
     // Formatos altos (militar): testa também o nome na vertical, lendo de baixo para cima; só troca se ganhar ≥ 12 %.
-    for (const rot of h >= w * 1.15 ? [0, 90] : [0]) {
+    const rotations = p.textOrientation === 'vertical' ? [90] : p.textOrientation === 'horizontal' ? [0] : h >= w * 1.15 ? [0, 90] : [0];
+    for (const rot of rotations) {
       const cand = rot ? c.own(flat.rotate(rot)) : flat, cb = cand.bounds();
       const cw = cb.max[0] - cb.min[0], chh = cb.max[1] - cb.min[1];
       const cands: { s: number; y: number }[] = [];
@@ -555,11 +560,27 @@ export function buildPetTag(api: ManifoldToplevel, input: PetDesign, fontBytes: 
     return {
       parts: parts.filter(x => !x.solid.isEmpty()).map(x => ({ ...toMesh(x.solid), color: x.color, name: x.name })),
       solid: toMesh(solid), size, volume: solid.volume(), triangles: solid.numTri(), components: shells.length, warnings,
+      nfcGuide:guide,
       pet: {
         code: cat.code, label: cat.label, size: p.size, envelope: [o.size[0], o.size[1]], thickness: total, mount: p.mount, faceDown,
         cavity: { ...cav, top: cavTop, bottom: cavBot }, pause,
-        text: { height: textH, y: best.y, value: lines.join(' / ') }, qr: qrInfo, checks,
+        text: { height: textH, y: best.y, value: lines.join(' / '), rotation: best.rot }, qr: qrInfo, checks,
       },
     };
   } finally { c.dispose(); }
+}
+
+/** Simplified current footprint for diagnosing an invalid design; never export this. */
+export function petNfcPreview(api:ManifoldToplevel,input:PetDesign):BuildResult{
+  const d=validatePetDesign(input),p=d.pet,c=new Ctx(api);
+  try{
+    const [w,h]=petEnvelope(p),placed=placeCavity(c,p,w,h),o=placed.outline,cs=cavitySize(p);
+    const cav=placed.cavity??placed.attempted??{x:0,y:placed.yc,rotated:false};
+    const area=o.hole?c.own(o.body.subtract(c.circle(p.hole/2,...o.hole))):o.body;
+    const solid=c.extrude(area,p.thickness),mesh=solid.getMesh(),positions=new Float32Array(mesh.numVert*3);
+    for(let i=0;i<mesh.numVert;i++)for(let j=0;j<3;j++)positions[i*3+j]=mesh.vertProperties[i*mesh.numProp+j];
+    const data={positions,indices:new Uint32Array(mesh.triVerts)},b=solid.boundingBox();
+    return {parts:[{...data,color:d.baseColor,name:'Envelope de referência'}],solid:data,size:b.max.map((n,i)=>n-b.min[i]) as [number,number,number],volume:solid.volume(),triangles:solid.numTri(),components:1,warnings:[],
+      nfcGuide:{x:cav.x,y:cav.y,shape:p.tagShape,width:cav.rotated?cs.h:cs.w,height:cav.rotated?cs.w:cs.h,corner:p.tagCorner+p.clearXY,radius:cs.w/2,margin:p.cavityMargin,bottom:p.floor,top:p.floor+p.tagT+p.clearZ,valid:false}};
+  }finally{c.dispose();}
 }

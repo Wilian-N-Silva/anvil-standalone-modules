@@ -22,3 +22,22 @@ a.rail-button { text-decoration: none; }
 .pet-fix { margin-top: 8px; }
 .pet-table { width: 100%; border-collapse: collapse; font-size: 9px; }
 .pet-table td, .pet-table th { border-bottom: 1px solid #e0d8ce; padding: 5px 4px; text-align: left; }
+
+dialog:has(#batch-workspace) { width: min(1200px, 95vw); max-width: 95vw; }
+.batch-scroll { overflow-x: auto; }
+.batch-editor { min-width: 900px; margin-bottom: 16px; }
+.batch-editor input, .batch-editor select { width: 100%; min-width: 75px; padding: 8px; border: 1px solid #cfc7bd; border-radius: 4px; background: #fffaf4; font: inherit; }
+.batch-editor td:nth-child(3) input { min-width: 130px; }
+.batch-editor small { display: block; margin-top: 5px; }
+#batch-workspace details { margin: 12px 0; }
+#batch-workspace summary { cursor: pointer; }
+.batch-colors { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; align-items: center; }
+.batch-colors i { display: inline-block; width: 16px; height: 16px; border: 1px solid #aaa; vertical-align: middle; margin-right: 5px; }
+.batch-plate { display: block; width: min(100%, 360px); margin: 12px auto; }
+.batch-plate-card, .production-card { padding: 16px; border: 1px solid #d6cec5; border-radius: 8px; margin: 16px 0; }
+.batch-plate-card h3 { margin: 0; }
+.batch-plate-card p, .production-card p, #batch-status, #production-status { font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.batch-error { color: #a32323; font-size: 13px; }
+#production-presets textarea, #batch-list { width: 100%; margin: 10px 0; min-height: 80px; }
+#production-presets .field-label, #name-comparison .field-label { display: block; margin-top: 16px; }
+#production-presets .pet-input, #name-comparison .pet-input { margin-top: 8px; }

@@ -4,7 +4,7 @@ import { defaults, type Design } from '../keychain/src/model';
 
 const { build, fit }=vi.hoisted(()=>({build:vi.fn(),fit:vi.fn()}));
 vi.mock('../keychain/src/engine',()=>({Engine:class {build=build;}}));
-vi.mock('../shared/viewer',()=>({Viewer:class {show=vi.fn();fit=fit;}}));
+vi.mock('../shared/viewer',()=>({Viewer:class {show=vi.fn();fit=fit;setNfcGuide=vi.fn();}}));
 
 it('returns from drawing mode to text and starts a recoverable new design',async()=>{
   vi.useFakeTimers();
@@ -40,5 +40,20 @@ it('returns from drawing mode to text and starts a recoverable new design',async
   expect((await latest()).kitShoulder).toBe(false);
   click('[data-toggle="kitShoulder"]');
   expect((await latest()).kitShoulder).toBe(true);
+  click('[data-tab="holder"]');
+  const color=document.querySelector<HTMLInputElement>('[data-color="holderColor"]')!;
+  color.value='#123456';color.dispatchEvent(new Event('input',{bubbles:true}));
+  expect((await latest()).holderColor).toBe('#123456');
+  click('[data-action="holder-base-color"]');expect((await latest()).holderColor).toBe(null);
+  click('[data-tab="nfc"]');toggle('nfcEnabled');
+  const diameter=document.querySelector<HTMLInputElement>('[data-number="nfcDiameter"]')!;
+  diameter.value='20';diameter.dispatchEvent(new Event('input',{bubbles:true}));
+  expect(await latest()).toMatchObject({nfcEnabled:true,nfcDiameter:20});
+  build.mockRejectedValueOnce(Error('NFC fora do contorno'));
+  diameter.value='30';diameter.dispatchEvent(new Event('input',{bubbles:true}));
+  expect((await latest()).nfcEnabled).toBe(false);
+  expect(document.querySelector<HTMLButtonElement>('#export-button')!.disabled).toBe(true);
+  expect(document.querySelector('#dimensions')!.textContent).toContain('PRÉVIA SEM CAVIDADE');
+  expect(document.querySelector('#build-status')!.textContent).toContain('fora do contorno');
   vi.useRealTimers();
 });

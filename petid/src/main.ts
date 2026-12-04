@@ -1,3 +1,4 @@
+import type { BuildResult } from '../../keychain/src/model';
 import '../../shared/style.css';
 import './pet.css';
 import { createIcons, Shapes, PawPrint, Type, Nfc, Palette, SlidersHorizontal, Link, Download, Save, FolderOpen, Undo2, Redo2, Maximize, Grid3X3, Camera, ChevronRight, ArrowUpRight, X, Plus, Check, Box, List, Upload, Move3D, FlipHorizontal2, Layers, TriangleAlert, Ruler } from 'lucide';
@@ -7,8 +8,11 @@ import { download, filename, stl, threeMF } from '../../shared/export';
 import { PetEngine } from './engine';
 import { nfcLayerInstructions, petCatalog, petShapes, petDesignDefaults, petDefaults, petLimits, validatePetDesign, type PetDesign, type PetParams } from './model';
 import type { PetBuildResult } from './geometry';
+import { openBatchDialog } from './batch-dialog';
+import { openPresetDialog } from './preset-dialog';
+import { openNameComparison } from './name-dialog';
 import { petThumbs } from './thumbs';
-import { batchZip, petProjectFile, readPetProject } from './export';
+import { petProjectFile, readPetProject } from './export';
 
 const icons = { Shapes, PawPrint, Type, Nfc, Palette, SlidersHorizontal, Link, Download, Save, FolderOpen, Undo2, Redo2, Maximize, Grid3x3: Grid3X3, Camera, ChevronRight, ArrowUpRight, X, Plus, Check, Box, List, Upload, Move3d: Move3D, FlipHorizontal2, Layers, TriangleAlert, Ruler };
 const icon = (n: string) => `<i data-lucide="${n}"></i>`;
@@ -19,7 +23,7 @@ const num = (n: number, d = 1) => n.toLocaleString('pt-BR', { maximumFractionDig
 const STORE = 'anvil-petids';
 
 let design: PetDesign = structuredClone(petDesignDefaults), active = 'shape', result: PetBuildResult | null = null;
-let version = 0, timer = 0, busy = false, revision = 0, designId = crypto.randomUUID(), flip = false, lastError = '';
+let version = 0, timer = 0, revision = 0, designId = crypto.randomUUID(), flip = false, lastError = '';
 const history: PetDesign[] = [], future: PetDesign[] = [];
 const engine = new PetEngine();
 
@@ -29,7 +33,7 @@ $('app').innerHTML = `
 <a class="rail-button active" href="/petid/" title="Pet ID Studio" aria-label="Pet ID Studio" aria-current="page">${icon('paw-print')}</a>
 <button class="rail-button" data-action="presets" title="Meus Pet IDs" aria-label="Meus Pet IDs">${icon('folder-open')}</button><div class="rail-bottom">A<span>02</span></div></aside>
 <div class="workspace"><header><div class="brand">ANVIL<span> / </span><span class="brand-sub">FERRAMENTAS</span><span class="standalone">STANDALONE</span></div><div class="header-actions"><span class="local-dot"></span><span>Rufmane Pet ID · NFC integrado</span><button class="icon-button" data-action="help" title="Como usar" aria-label="Como usar">?</button></div></header>
-<div class="titlebar"><div><div class="breadcrumb">Ferramentas ${icon('chevron-right')} Pet ID</div><h1>Pet ID Studio<span>.</span></h1><p>Plaquinhas paramétricas com NFC, prontas para a pausa.</p></div><div class="title-actions"><button class="button" data-action="new">${icon('plus')} Novo</button><button class="button quiet" data-action="open">${icon('folder-open')} Abrir projeto</button><button class="button" data-action="save">${icon('save')} Salvar design</button></div></div>
+<div class="titlebar"><div><div class="breadcrumb">Ferramentas ${icon('chevron-right')} Pet ID</div><h1>Pet ID Studio<span>.</span></h1><p>Plaquinhas paramétricas com NFC, prontas para a pausa.</p></div><div class="title-actions"><button class="button" data-action="new">${icon('plus')} Novo</button><button class="button quiet" data-action="open">${icon('folder-open')} Abrir projeto</button><button class="button quiet" data-action="production">Presets de produção</button><button class="button" data-action="save">${icon('save')} Salvar design</button></div></div>
 <main><section class="canvas-area"><div class="canvas-heading"><span class="eyebrow">ÁREA DE CRIAÇÃO</span><span class="live-label"><span></span> PRÉVIA 3D</span></div><div id="viewer"></div>
 <div class="view-tools"><button class="icon-button" data-action="undo" title="Desfazer" aria-label="Desfazer">${icon('undo-2')}</button><button class="icon-button" data-action="redo" title="Refazer" aria-label="Refazer">${icon('redo-2')}</button><div></div><button class="icon-button" data-action="flip" id="flip-view" title="Virar prévia (frente/verso)" aria-label="Virar prévia" aria-pressed="false">${icon('flip-horizontal-2')}</button><button class="icon-button" data-action="fit" title="Enquadrar" aria-label="Enquadrar">${icon('maximize')}</button><button class="icon-button" data-action="top" title="Vista superior" aria-label="Vista superior">${icon('box')}</button><button class="icon-button" data-action="grid" title="Grade" aria-label="Grade" aria-pressed="true">${icon('grid-3x3')}</button><button class="icon-button" data-action="image" title="Salvar imagem" aria-label="Salvar imagem">${icon('camera')}</button></div>
 <div id="build-status" class="build-status" role="status">Preparando a bancada…</div><div class="canvas-bottom"><span>${icon('move-3d')} Prévia na orientação de impressão · use ${icon('flip-horizontal-2')} para ver o outro lado</span><label>Mesa <select id="bed" aria-label="Tamanho da mesa"><option value="180">180 × 180 mm · A1 Mini</option><option value="256">256 × 256 mm</option><option value="300">300 × 300 mm</option></select></label></div></section>
@@ -39,7 +43,7 @@ $('app').innerHTML = `
 <section class="underbar"><div class="dimensions" id="dimensions"><span>DIMENSÕES DO MODELO</span><strong>— × — × — <small>mm</small></strong></div><div class="detail-stat"><span>PRESET</span><strong id="preset-stat">—</strong></div><div class="detail-stat"><span>VOLUME SÓLIDO</span><strong id="volume">— <small>cm³</small></strong></div><button class="button quiet batch-button" data-action="batch">${icon('list')} Lote para petshop</button><button class="button primary export-button" data-action="export" id="export-button" disabled>${icon('download')} Exportar modelo ${icon('arrow-up-right')}</button></section>
 <section class="starter"><div><span class="eyebrow">UM PONTO DE PARTIDA</span><h3>Comece com um estilo</h3></div><div class="style-cards" id="style-cards"></div></section>
 <footer><span>ANVIL <b>PET ID STUDIO</b></span><span>Rufmane Forge · PET-01 a PET-06</span><span>v0.1 · mm</span></footer></div>
-<dialog id="modal"><div id="modal-content"></div></dialog><div id="toast" role="status"></div><input type="file" id="project-file" accept=".json,application/json" hidden><input type="file" id="batch-file" accept=".csv,.txt,text/plain,text/csv" hidden>`;
+<dialog id="modal"><div id="modal-content"></div></dialog><div id="toast" role="status"></div><input type="file" id="project-file" accept=".json,application/json" hidden>`;
 const viewer = new Viewer($('viewer'));
 
 // ---------- Estilos prontos ----------
@@ -80,6 +84,9 @@ function renderControls() {
     ${p.customW ? `<div class="info-card">${icon('ruler')} Envelope personalizado: ${num(p.customW)} × ${num(p.customH)} mm. <button class="text-button" data-action="clear-custom">Voltar ao catálogo</button></div>` : ''}`;
   if (active === 'name') html = `<label class="field-label" for="pet-name">Nome do pet <span>/ QUEBRA A LINHA</span></label>
     <input id="pet-name" class="pet-input pet-name ${p.uppercase ? '' : 'keep'}" maxlength="24" value="${esc(design.name)}" autocomplete="off" spellcheck="false">
+    <p id="name-size-status" class="hint" role="status"></p>
+    <button class="button quiet" data-action="compare-names">Comparar uma e duas linhas</button>
+    <div class="field-label">Orientação do nome</div>${seg('textOrientation', [['auto', 'Automática'], ['horizontal', 'Horizontal'], ['vertical', 'Vertical']])}
     <div class="pet-grid">${field('textMax', 'Altura desejada', .1)}${field('textMin', 'Altura mínima', .1)}</div>
     <button class="button quiet" data-petset="textMin" data-value="${petLimits.textMin[0]}" ${p.textMin === petLimits.textMin[0] ? 'disabled' : ''}>Reduzir para caber</button>
     <p class="hint">O nome usa a altura desejada quando há espaço. “Reduzir para caber” permite diminuir a letra até ${num(petLimits.textMin[0])} mm. Para usar duas linhas, digite Bacho/quinho.</p>
@@ -118,13 +125,14 @@ function renderControls() {
     <div class="field-label">Símbolo NFC <span>“APROXIME AQUI”</span></div>${seg('nfcIcon', [['front', 'Frente'], ['back', 'Verso · ao lado do QR'], ['none', 'Nenhum']])}
     ${p.nfcIcon === 'front' || (p.nfcIcon === 'back' && !ring) ? `<div class="field-label">Posição na frente</div>${seg('nfcFrontPos', [['auto', 'Automática'], ['above', 'Acima'], ['side', 'Ao lado'], ['below', 'Abaixo']])}
       <p class="hint">${p.nfcFrontPos === 'auto' ? 'Usa o espaço livre: tenta acima do nome, depois ao lado e abaixo, sem diminuir o nome. Com argola, o furo costuma ocupar o espaço de cima.' : 'Posição fixa: o símbolo entra no bloco do nome, que diminui se for preciso.'}</p>` : ''}
+    <p id="nfc-size-status" class="hint" role="status"></p>
     ${p.nfcIcon !== 'none' ? `<div class="pet-grid">${field('nfcIconSize', 'Altura do símbolo', .5)}</div>` : ''}
     ${p.nfcIcon === 'back' && !ring ? '<p class="hint">No passante o verso fica coberto pela fita: o símbolo vai para a frente.</p>' : ''}
     ${toggle('qr', 'Gravar QR no verso')}${!ring ? '<p class="hint">Indisponível no passante: o verso fica coberto pela fita.</p>' : ''}
     <div class="pet-grid">${field('qrModule', 'Módulo preferido', .05)}${field('qrMinModule', 'Módulo mínimo', .05)}</div>
     <div class="field-label">Correção de erro</div>${seg('qrEcc', [['L', 'L · 7%'], ['M', 'M · 15%'], ['Q', 'Q · 25%']])}
-    <div class="field-label">Inlay NFC</div>${seg('tagShape', [['rect', 'Retangular'], ['round', 'Redondo']])}
-    <div class="pet-grid">${field('tagW', p.tagShape === 'round' ? 'Diâmetro' : 'Largura', .1)}${p.tagShape === 'round' ? '' : field('tagH', 'Altura', .1)}${field('tagT', 'Espessura (com chip)', .05)}${field('clearXY', 'Folga XY por lado', .05)}${field('clearZ', 'Folga Z total', .04)}</div>
+    <div class="info-card">Referência translúcida: cavidade NFC. Contorno tracejado: margem de proteção. Azul = cabe; vermelho = requer ajuste. A posição e a rotação são automáticas. Esta referência não é exportada.</div><button class="button quiet" data-action="top">Vista superior do NFC</button><p class="hint">Quadrado: largura e altura iguais. Raio 0: cantos retos.</p><div class="field-label">Inlay NFC</div>${seg('tagShape', [['rect', 'Retangular / quadrado'], ['round', 'Redondo']])}
+    <div class="pet-grid">${field('tagW', p.tagShape === 'round' ? 'Diâmetro' : 'Largura', .1)}${p.tagShape === 'round' ? '' : field('tagH', 'Altura', .1)+field('tagCorner','Raio dos cantos',.1)}${field('tagT', 'Espessura (com chip)', .05)}${field('clearXY', 'Folga XY por lado', .05)}${field('clearZ', 'Folga Z total', .04)}</div>
     <p class="hint">Meça o inlay completo, incluindo adesivo e saliência do chip. Inlays menores reduzem a peça, mas também o alcance de leitura: teste em Android e iOS.</p>`;
   if (active === 'tech') html = `<div class="pet-grid">${field('thickness', 'Espessura (argola)', .04)}${field('floor', 'Fundo sob o inlay', .04)}${field('cover', 'Cobertura mínima', .04)}${field('cavityMargin', 'Margem da cavidade', .1)}${field('textMargin', 'Margem do nome', .1)}${field('qrDepth', 'Profundidade do QR', .04)}${field('firstLayer', '1ª camada', .02)}${field('layerHeight', 'Altura de camada', .02)}${field('scaleP', 'Escala do P', .01, '×')}</div>
     <div class="field-label">Envelope personalizado (revisão técnica)</div><div class="pet-grid">${field('customW', 'Largura (0 = catálogo)', .5)}${field('customH', 'Altura (0 = catálogo)', .5)}</div>
@@ -134,6 +142,10 @@ function renderControls() {
 
 function renderReport() {
   const r = result;
+  const nameStatus = document.getElementById('name-size-status');
+  if (nameStatus) nameStatus.textContent = r ? `Altura gerada ${num(r.pet.text.height, 2)} mm · ${r.pet.text.rotation === 90 ? 'vertical' : 'horizontal'}` : lastError || 'Calculando…';
+  const nfcStatus = document.getElementById('nfc-size-status');
+  if (nfcStatus) nfcStatus.textContent = r ? [...r.pet.checks.map(c => c.label), ...r.warnings].filter(s => /Símbolo NFC/.test(s)).join(' ') || 'Símbolo desligado.' : 'Calculando…';
   if (!r) {
     const m = /Envelope mínimo(?: estimado)?: ([\d,]+) × ([\d,]+)/.exec(lastError);
     $('report').innerHTML = lastError ? `<h4>VALIDAÇÃO</h4><ul><li class="bad"><b>✗</b><span>${esc(lastError)}</span></li></ul>${m ? `<button class="button quiet full pet-fix" data-action="use-min" data-w="${m[1]}" data-h="${m[2]}">${icon('ruler')} Usar ${m[1]} × ${m[2]} mm (arredondado)</button>` : ''}` : '';
@@ -151,8 +163,10 @@ function update(patch: Partial<Omit<PetDesign, 'pet'>> & { pet?: Partial<PetPara
   if (render) renderControls(); schedule();
 }
 function schedule() {
-  const token = ++version; result = null; ($('export-button') as HTMLButtonElement).disabled = true;
+  viewer.setNfcGuide(null);
+  const token = ++version; result = null; lastError = ''; ($('export-button') as HTMLButtonElement).disabled = true;
   $('build-status').textContent = 'Atualizando geometria…'; $('build-status').className = 'build-status loading';
+  renderReport();
   clearTimeout(timer); timer = window.setTimeout(() => void rebuild(token), 200);
 }
 async function rebuild(token: number) {
@@ -161,7 +175,7 @@ async function rebuild(token: number) {
     if (token !== version) return;
     result = built; lastError = '';
     if (built.pet.faceDown !== flip) { flip = built.pet.faceDown; viewer.setFlip(flip); $('flip-view').setAttribute('aria-pressed', String(flip)); }
-    viewer.show(built, design.bed);
+    viewer.show(built, design.bed);viewer.setNfcGuide(built.nfcGuide??null);
     $('dimensions').innerHTML = `<span>DIMENSÕES DO MODELO</span><strong>${built.size.map(n => num(n)).join(' × ')} <small>mm</small></strong>`;
     $('preset-stat').textContent = `${built.pet.code} ${built.pet.size} · ${built.pet.mount === 'ring' ? 'argola' : 'passante'}`;
     $('volume').innerHTML = `${num(built.volume / 1000, 2)} <small>cm³</small>`;
@@ -171,6 +185,9 @@ async function rebuild(token: number) {
   } catch (e) {
     if (token !== version) return;
     lastError = e instanceof Error ? e.message : String(e);
+    const preview=(e as Error & {preview?:BuildResult}).preview;
+    if(preview){viewer.setFlip(false);flip=false;$('flip-view').setAttribute('aria-pressed','false');viewer.show(preview,design.bed);viewer.setNfcGuide(preview.nfcGuide??null);$('dimensions').innerHTML='<span>ENVELOPE SIMPLIFICADO · EXPORTAÇÃO BLOQUEADA</span><strong>'+preview.size.map(n=>num(n)).join(' × ')+' mm</strong>';$('volume').textContent='—';lastError+=' A referência vermelha mostra a melhor tentativa no envelope simplificado, sem nome nem passante.';}
+    else viewer.setNfcGuide(null);
     $('build-status').textContent = lastError; $('build-status').className = 'build-status error'; $('preset-stat').textContent = 'Requer ajuste';
   }
   renderReport();
@@ -191,35 +208,6 @@ function exportModal() {
   <button data-format="stl">${icon('box')}<span><strong>Modelo STL</strong><small>Peça unificada, sem cores.</small></span>${icon('arrow-up-right')}</button>
   <button data-format="json">${icon('save')}<span><strong>Projeto editável</strong><small>Parâmetros, revisão e hash.</small></span>${icon('arrow-up-right')}</button></div>
   <p class="hint">${nfcLayerInstructions(result.pet.pause)} No Bambu Studio, programe a pausa antes da camada ${result.pet.pause.layer} (Z ${num(result.pet.pause.z, 2)} mm) e use as alturas de camada do projeto.</p>`);
-}
-function batchModal() {
-  modal('Lote para petshop', `<p class="modal-sub">Um pet por linha: <code>NOME</code> ou <code>NOME;URL</code>. Até 100 peças com o preset atual.</p>
-  <label class="field-label" for="batch-names">Lista</label><textarea id="batch-names" rows="8" placeholder="THOR;https://rfmn.cc/AB12C3&#10;LUNA;https://rfmn.cc/QW98ZX">${esc(design.batch)}</textarea>
-  <div class="batch-row"><button class="button quiet" data-action="import-batch">${icon('upload')} Importar TXT / CSV</button><select id="batch-format" aria-label="Arquivos individuais"><option value="none">Só placas 3MF</option><option value="3mf">+ 3MF individuais</option><option value="stl">+ STL individuais</option></select></div>
-  <p id="batch-status" class="hint" role="status">O ZIP traz placas 3MF da mesa selecionada (uma pausa por placa), manifesto CSV e instruções.</p>
-  <button class="button primary full" data-action="run-batch">${icon('download')} Gerar e baixar lote</button>`);
-}
-async function runBatch() {
-  if (busy) return;
-  const lines = ($('batch-names') as HTMLTextAreaElement).value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  if (!lines.length || lines.length > 100) { $('batch-status').textContent = 'Informe de 1 a 100 linhas.'; return; }
-  busy = true; const snap = structuredClone(design), fmt = ($('batch-format') as HTMLSelectElement).value as 'none' | '3mf' | 'stl';
-  design.batch = lines.join('\n');
-  const tags: { name: string; url: string; result: PetBuildResult }[] = [], errors: string[] = [];
-  try {
-    for (const [i, line] of lines.entries()) {
-      const [name, url = ''] = line.split(/[;\t]/).map(s => s.trim().replace(/^"(.*)"$/, '$1'));
-      $('batch-status').textContent = `Gerando ${i + 1} de ${lines.length}: ${name}`;
-      if (snap.pet.qr && !url) { errors.push(`${name}: sem URL para o QR`); continue; }
-      try { tags.push({ name, url, result: await engine.build({ ...snap, name, pet: { ...snap.pet, url: url || snap.pet.url } }) }); }
-      catch (e) { errors.push(`${name}: ${e instanceof Error ? e.message : e}`); }
-    }
-    if (errors.length) { $('batch-status').textContent = `Lote não gerado. Corrija: ${errors.slice(0, 4).join(' · ')}${errors.length > 4 ? ` (+${errors.length - 4})` : ''}`; return; }
-    const dims = new Set(tags.map(t => `${t.result.pet.pause.z}`));
-    if (dims.size > 1) toast('Atenção: pausas diferentes no lote; confira o manifesto.');
-    download(batchZip(tags, design.bed, fmt), `lote-${filename(tags[0].result.pet.code)}-${tags.length}-pecas.zip`, 'application/zip');
-    $('batch-status').textContent = `${tags.length} peças geradas.`;
-  } finally { busy = false; }
 }
 async function save() {
   const p = await petProjectFile(design, revision + 1, designId);
@@ -266,8 +254,9 @@ document.addEventListener('click', async ev => {
       case 'glyph-remove': update({ glyphColors: design.glyphColors.slice(0, -1) }, true); break;
       case 'clear-custom': update({ pet: { customW: 0, customH: 0 } }, true); break;
       case 'save': await save(); break; case 'presets': presets(); break; case 'open': $('project-file').click(); break;
-      case 'export': exportModal(); break; case 'batch': batchModal(); break; case 'run-batch': await runBatch(); break;
-      case 'import-batch': $('batch-file').click(); break; case 'close': close(); break;
+      case 'export': exportModal(); break; case 'batch': openBatchDialog(design, d => engine.build(d), modal); break;
+      case 'production': openPresetDialog(design, !!result, modal, d => restore(d)); break;
+      case 'compare-names': openNameComparison(design, d => engine.build(d), modal, name => update({ name }, true)); break; case 'close': close(); break;
       case 'help': modal('Como usar', `<ol class="help-list"><li><strong>Formato e fixação.</strong> Escolha um dos seis contornos, o tamanho e argola ou passante vertical.</li><li><strong>Nome e NFC.</strong> Digite o nome; informe a URL do perfil (a mesma gravada no inlay) e, se couber, ative o QR.</li><li><strong>Valide.</strong> O painel mostra margens, cobertura, altura da letra e a camada da pausa.</li><li><strong>Exporte.</strong> 3MF individual ou lote com placas prontas para a mesa e manifesto do pedido.</li></ol>`); break;
     }
   } catch (e) { toast(e instanceof Error ? e.message : String(e)); }
@@ -294,9 +283,7 @@ document.addEventListener('change', async ev => {
     if (i.dataset.color || i.dataset.petnum) renderControls();
     if (i.id === 'bed') update({ bed: Number(i.value) });
     if (i.id === 'project-file' && i.files?.[0]) { if (i.files[0].size > 2e6) throw Error('Projeto maior que 2 MB.'); restore(await readPetProject(await i.files[0].text())); designId = crypto.randomUUID(); revision = 0; i.value = ''; toast('Projeto aberto.'); }
-    if (i.id === 'batch-file' && i.files?.[0]) { if (i.files[0].size > 50000) throw Error('Lista muito grande.'); ($('batch-names') as HTMLTextAreaElement).value = (await i.files[0].text()).replace(/^﻿/, '').split(/\r?\n/).filter(Boolean).slice(0, 100).join('\n'); i.value = ''; }
   } catch (e) { toast(e instanceof Error ? e.message : String(e)); i.value = ''; }
 });
-void pet;
 ($('bed') as HTMLSelectElement).value = String(design.bed);
 renderControls(); paint(); schedule();

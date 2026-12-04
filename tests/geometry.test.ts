@@ -23,6 +23,50 @@ function closed(mesh:MeshData){
   expect([...mesh.positions].every(Number.isFinite)).toBe(true);
 }
 describe('printable geometry',()=>{
+  it.each([false,true])('colors the holder without changing volume (direct %s)',logoBody=>{
+    const logo=parseLogo('<svg xmlns="http://www.w3.org/2000/svg"><rect width="40" height="40" fill="#111111"/></svg>','square.svg');
+    const d={...defaults,charm:'svg' as const,charmOnly:true,logo,logoBody,svgColors:true,whiteCutout:false,charmSize:40};
+    const plain=buildDesign(api,d,bytes),colored=buildDesign(api,{...d,holderColor:'#123456'},bytes);
+    expect(colored.volume).toBeCloseTo(plain.volume,4);expect(colored.components).toBe(1);closed(colored.solid);
+    expect(colored.parts.find(p=>p.name==='Argola')?.color).toBe('#123456');
+    expect(strFromU8(unzipSync(threeMF(colored,'Argola'))['3D/3dmodel.model'])).toContain('#123456FF');
+  });
+  it.each([.2,.16])('embeds NFC with closed walls and matching layer boundaries at %s',nfcLayerHeight=>{
+    const logo=parseLogo('<svg xmlns="http://www.w3.org/2000/svg"><rect width="40" height="40" fill="#111111"/></svg>','square.svg');
+    const d={...defaults,charm:'svg' as const,charmOnly:true,logo,logoBody:true,svgColors:true,whiteCutout:false,charmSize:40,nfcEnabled:true,nfcDiameter:20,nfcLayerHeight,thickness:3};
+    const plain=buildDesign(api,{...d,nfcEnabled:false},bytes),r=buildDesign(api,d,bytes);
+    expect(r.volume).toBeLessThan(plain.volume);expect(r.components).toBe(1);closed(r.solid);
+    const m=new api.Manifold(new api.Mesh({numProp:3,vertProperties:r.solid.positions,triVerts:r.solid.indices}));
+    const below=m.slice(r.nfc!.bottom-.01),inside=m.slice(r.nfc!.bottom+.01),above=m.slice(r.nfc!.top+.01);
+    expect(below.area()-inside.area()).toBeGreaterThan(300);expect(above.area()).toBeCloseTo(below.area(),4);
+    below.delete();inside.delete();above.delete();m.delete();
+    expect(r.nfc!.firstOpenLayer).toBe(nfcLayerHeight===.2?5:6);
+    expect(r.nfc!.firstCoverLayer).toBe(nfcLayerHeight===.2?10:13);
+    expect(unzipSync(threeMF(r,'NFC'))['NFC-instrucoes.txt']).toBeDefined();
+    expect(()=>buildDesign(api,{...d,nfcX:18},bytes)).toThrow('fora do contorno');
+    expect(()=>buildDesign(api,{...d,thickness:1.6,relief:0},bytes)).toThrow('sem espessura suficiente');
+  });
+
+  it('uses SVG as a connected body, preserves holes, custom heights and saves settings',async()=>{
+    const logo=parseLogo('<svg xmlns="http://www.w3.org/2000/svg"><path id="shield" fill="#111111" fill-rule="evenodd" d="M0 0H40V40H0Z M5 5V10H10V5Z"/><path id="wolf" fill="#ffffff" d="M15 15H30V30H15Z"/></svg>','shield.svg');
+    const d={...defaults,charm:'svg' as const,charmOnly:true,logo,logoBody:true,svgColors:true,whiteCutout:false,charmSize:40,svgHeights:{'0':0,'1':2}};
+    const r=buildDesign(api,d,bytes);
+    expect(r.components).toBe(1);closed(r.solid);expect(r.parts.some(p=>p.name==='Base')).toBe(false);
+    const wolf=r.parts.find(p=>p.name==='wolf')!;
+    expect(Math.max(...wolf.positions.filter((_,i)=>i%3===2))).toBeCloseTo(4.4,4);
+    const solid=new api.Manifold(new api.Mesh({numProp:3,vertProperties:r.solid.positions,triVerts:r.solid.indices}));
+    const probe=api.Manifold.cylinder(1,1).translate([-12.5,12.5,.2]),intersection=solid.intersect(probe);
+    expect(intersection.volume()).toBeCloseTo(0,6);intersection.delete();probe.delete();solid.delete();
+    expect((await readProject(JSON.stringify(await projectFile(d,1,crypto.randomUUID())))).svgHeights).toEqual(d.svgHeights);
+    expect(strFromU8(unzipSync(threeMF(r,'Logo'))['3D/3dmodel.model'])).toContain('FFFFFF');
+    const backed=buildDesign(api,{...d,logoBody:false,padding:0},bytes);closed(backed.solid);
+  });
+  it('warns about floating details without a backing',()=>{
+    const logo=parseLogo('<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/><rect x="20" width="10" height="10"/></svg>','islands.svg');
+    const r=buildDesign(api,{...defaults,charm:'svg',charmOnly:true,logo,logoBody:true,holder:'none'},bytes);
+    expect(r.components).toBe(2);expect(r.warnings.join(' ')).toContain('desconectadas');closed(r.solid);
+  });
+
   it.each(['left','right','top'] as const)('moves the holder inward on the %s edge',holder=>{
     const d={...defaults,base:'square' as const,text:'L',holder};
     const outer=buildDesign(api,{...d,holderInset:0},bytes);
@@ -67,7 +111,7 @@ describe('printable geometry',()=>{
   it('keeps multitone SVG details at distinct heights when recolored',()=>{
     const logo=parseLogo('<svg xmlns="http://www.w3.org/2000/svg"><rect width="100" height="100" fill="#111111"/><circle cx="50" cy="50" r="30" fill="#eeeeee"/></svg>','tones.svg');
     const r=buildDesign(api,{...defaults,charmOnly:true,charm:'svg',logo},bytes);
-    const tops=r.parts.filter(p=>p.name==='Logo SVG').map(p=>Math.max(...Array.from(p.positions).filter((_,i)=>i%3===2)));
+    const tops=r.parts.filter(p=>p.name!=='Base').map(p=>Math.max(...Array.from(p.positions).filter((_,i)=>i%3===2)));
     expect(Math.max(...tops)-Math.min(...tops)).toBeCloseTo(.65,3);closed(r.solid);
   });
   it('builds keyed inserts with clearance, intact base floor and flat print orientation',()=>{
@@ -116,7 +160,7 @@ describe('printable geometry',()=>{
   it('rejects empty and unsupported text',()=>{expect(()=>buildDesign(api,{...defaults,text:''},bytes)).toThrow();expect(()=>buildDesign(api,{...defaults,text:'😀'},bytes)).toThrow();});
   it('imports SVG cutouts and keeps white when requested',()=>{const source='<svg xmlns="http://www.w3.org/2000/svg"><rect width="100" height="100" fill="red"/><circle cx="50" cy="50" r="20" fill="white"/></svg>';const logo=parseLogo(source,'logo.svg');const a=buildDesign(api,{...defaults,charm:'svg',charmOnly:true,logo,svgColors:true},bytes);const b=buildDesign(api,{...defaults,charm:'svg',charmOnly:true,logo,svgColors:true,whiteCutout:false},bytes);expect(b.volume).toBeGreaterThan(a.volume);expect(b.parts.some(p=>p.color==='#ffffff')).toBe(true);expect(a.components).toBe(1);closed(a.solid);closed(b.solid);});
   it('expands open SVG strokes',()=>{const logo=parseLogo('<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 100 L50 0 L100 100" stroke="black" stroke-width="10" fill="none"/></svg>','stroke.svg');const r=buildDesign(api,{...defaults,charm:'svg',logo},bytes);expect(r.components).toBe(1);closed(r.solid);});
-  it('partitions overlapping SVG colors without excess volume',()=>{const logo=parseLogo('<svg xmlns="http://www.w3.org/2000/svg"><rect width="100" height="100" fill="red"/><rect x="50" width="100" height="100" fill="blue"/></svg>','colors.svg');const r=buildDesign(api,{...defaults,charmOnly:true,charm:'svg',logo,svgColors:true},bytes);expect(r.parts.filter(p=>p.name==='Logo SVG')).toHaveLength(2);closed(r.solid);});
+  it('partitions overlapping SVG colors without excess volume',()=>{const logo=parseLogo('<svg xmlns="http://www.w3.org/2000/svg"><rect width="100" height="100" fill="red"/><rect x="50" width="100" height="100" fill="blue"/></svg>','colors.svg');const r=buildDesign(api,{...defaults,charmOnly:true,charm:'svg',logo,svgColors:true},bytes);expect(r.parts.filter(p=>p.name!=='Base')).toHaveLength(2);closed(r.solid);});
   it('rejects embedded images and text in SVG',()=>{expect(()=>parseLogo('<svg><image href="a.png"/></svg>','a.svg')).toThrow();expect(()=>parseLogo('<svg><text>ABC</text></svg>','a.svg')).toThrow();});
   it('round-trips STL and 3MF through independent Three loaders',()=>{
     const r=buildDesign(api,defaults,bytes),a=stl(r.solid),b=threeMF(r,'ANVIL');
@@ -140,12 +184,19 @@ describe('printable geometry',()=>{
     mkdirSync('test-results',{recursive:true});writeFileSync('test-results/instante-ambar-symbol.svg',source);
     for(const base of ['circle','square'] as const){const r=buildDesign(api,{...defaults,text:'',charmOnly:true,charm:'svg',logo,svgColors:true,charmSize:28,base,holder:'top',baseColor:'#E7E1DA'},bytes);expect(r.components).toBe(1);closed(r.solid);writeFileSync(`test-results/instante-ambar-${base}.stl`,stl(r.solid));writeFileSync(`test-results/instante-ambar-${base}.3mf`,threeMF(r,`Instante Âmbar ${base}`));}
   });
+  it.skipIf(!process.env.ANVIL_TEST_CREST)('exports the real crest without backing with independent heights',()=>{
+    const logo=parseLogo(readFileSync(process.env.ANVIL_TEST_CREST!,'utf8'),'rufmane.svg');
+    const svgHeights=Object.fromEntries(logo.regions.map((r,i)=>[String(i),r.color==='#1c2020'?0:2]));
+    const r=buildDesign(api,{...defaults,charmOnly:true,charm:'svg',logo,logoBody:true,whiteCutout:false,svgColors:true,charmSize:40,svgHeights},bytes);
+    expect(r.components).toBe(1);expect(r.size[2]).toBeCloseTo(4.4,4);closed(r.solid);
+    mkdirSync('test-results',{recursive:true});writeFileSync('test-results/rufmane-sem-base.3mf',threeMF(r,'Rufmane sem base'));
+  });
   const forgePath=process.env.ANVIL_TEST_FORGE;
   it.skipIf(!forgePath||!existsSync(forgePath))('exports Rufmane monochrome relief and a no-AMS keyed kit',async()=>{
     const logo=parseLogo(readFileSync(forgePath!,'utf8'),'rufmane.svg');
     const d={...defaults,charmOnly:true,charm:'svg' as const,logo,charmSize:28,whiteCutout:false};
     const mono=buildDesign(api,d,bytes);closed(mono.solid); expect(buildDesign(api,{...d,charmSize:40},bytes).components).toBe(1);
-    const heights=new Set(mono.parts.filter(p=>p.name==='Logo SVG').map(p=>Math.max(...Array.from(p.positions).filter((_,i)=>i%3===2)).toFixed(2)));
+    const heights=new Set(mono.parts.filter(p=>p.name!=='Base').map(p=>Math.max(...Array.from(p.positions).filter((_,i)=>i%3===2)).toFixed(2)));
     expect(heights.size).toBeGreaterThan(1);
     const kit=buildDesign(api,{...d,charmSize:50,svgColors:true,manufacturing:'kit',baseColor:'#1C2020'},bytes);
     expect(kit.kit!.pieces.some(p=>p.connector)).toBe(true);

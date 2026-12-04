@@ -1,3 +1,5 @@
+import { nfcPoints } from '../../shared/nfc';
+import { nfcLayout } from './nfc';
 import opentype from 'opentype.js';
 import { ShapePath } from 'three';
 import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
@@ -19,6 +21,8 @@ export function buildDesign(api: ManifoldToplevel, input: Design, fontBytes: Arr
   const regions:Region[]=[];
   const warnings:string[]=[];
   try {
+    const direct=d.logoBody&&d.charmOnly&&d.charm==='svg';
+    if(direct&&d.manufacturing==='kit')throw Error('O logo sem base requer o modo peça única. Ative uma base para criar encaixes.');
     if (!d.charmOnly) {
       if (!d.text.trim()) throw Error('Digite um nome ou ative o modo somente logo.');
       const font=opentype.parse(fontBytes), ref=font.charToGlyph('H').getBoundingBox();
@@ -58,12 +62,12 @@ export function buildDesign(api: ManifoldToplevel, input: Design, fontBytes: Arr
         if(!d.logo?.regions.length) throw Error('Importe um SVG para usar o logo personalizado.');
         const luminance=(hex:string)=>{const c=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));return .2126*c[0]+.7152*c[1]+.0722*c[2];};
         const tones=[...new Set(d.logo.regions.filter(r=>!d.whiteCutout||r.color.toLowerCase()!=='#ffffff').map(r=>r.color.toLowerCase()))].sort((a,b)=>luminance(a)-luminance(b));
-        for(const r of d.logo.regions) {
+        for(const [index,r] of d.logo.regions.entries()) {
           let s=r.polygons.length?own(new CS(r.polygons,r.fillRule??'NonZero')):empty();
           for(const clip of r.clips??[])s=own(s.intersect(union(clip.map(poly))));
           if(d.whiteCutout && r.color.toLowerCase()==='#ffffff') {
             charm=charm.map(p=>({...p,s:own(p.s.subtract(s))}));
-          } else charm.push({s,color:d.svgColors?r.color:d.textColor,name:'Logo SVG',height:!d.svgColors&&tones.length>1?d.relief*(.35+.65*tones.indexOf(r.color.toLowerCase())/(tones.length-1)):d.relief});
+          } else charm.push({s,color:d.svgColors?r.color:d.textColor,name:r.label||`Região SVG ${index+1}`,height:d.svgHeights[String(index)]??(!d.svgColors&&tones.length>1?d.relief*(.35+.65*tones.indexOf(r.color.toLowerCase())/(tones.length-1)):d.relief)});
         }
         // Painter order: later colors own overlapping areas, without double volumes.
         let covered=empty();
@@ -95,7 +99,8 @@ export function buildDesign(api: ManifoldToplevel, input: Design, fontBytes: Arr
     const b=surface.bounds(),w=b.max[0]-b.min[0]+2*d.padding,h=b.max[1]-b.min[1]+2*d.padding;
     if(w>240||h>240)throw Error('Design maior que 240 mm. Reduza o nome, a altura ou o espaçamento.');
     let base:CrossSection;
-    if(d.base==='contour'||d.base==='bubble') {
+    if(direct)base=surface;
+    else if(d.base==='contour'||d.base==='bubble') {
       // Fill counters in the backing, keeping their negative space in the top lettering.
       const outlines=surface.toPolygons().filter(r=>r.reduce((sum,p,i)=>sum+p[0]*r[(i+1)%r.length][1]-r[(i+1)%r.length][0]*p[1],0)>0);
       base=offset(poly(outlines),d.padding);
@@ -122,6 +127,7 @@ export function buildDesign(api: ManifoldToplevel, input: Design, fontBytes: Arr
     else if(d.base==='capsule')base=hull([circle(Math.min(w,h)/2,-Math.max(0,w-h)/2,-Math.max(0,h-w)/2),circle(Math.min(w,h)/2,Math.max(0,w-h)/2,Math.max(0,h-w)/2)]);
     else if(d.base==='chamfer'){const c=Math.min(3,w/4,h/4);base=poly([[[-w/2+c,-h/2],[w/2-c,-h/2],[w/2,-h/2+c],[w/2,h/2-c],[w/2-c,h/2],[-w/2+c,h/2],[-w/2,h/2-c],[-w/2,-h/2+c]]]);}
     else base=offset(own(CS.square([w-2,h-2],true)),1);
+    const bodyBeforeHolder=base;
     let hole=empty();
     if(d.holder!=='none') {
       const holder=d.holder==='auto'?(d.charmOnly?'top':'left'):d.holder;
@@ -164,6 +170,14 @@ export function buildDesign(api: ManifoldToplevel, input: Design, fontBytes: Arr
       return own(M.union(slices));
     };
     const content=own(surface.subtract(hole));
+    if(direct){
+      const mount=own(base.subtract(surface));
+      if(!mount.isEmpty())solids.push({solid:extrude(mount,d.thickness),color:d.holderColor??d.baseColor,name:'Argola'});
+      for(const r of regions){
+        const area=own(r.s.subtract(hole));
+        if(!area.isEmpty())solids.push({solid:extrude(area,d.thickness+(r.height??d.relief)),color:r.color,name:r.name});
+      }
+    }
     let backing=rounded(base,d.thickness,0,d.radius);
     const flush=d.relief===0&&d.textMode!=='cut';
     // A flush color still needs a printable volume. In a kit the face and
@@ -177,8 +191,8 @@ export function buildDesign(api: ManifoldToplevel, input: Design, fontBytes: Arr
       const cut=extrude(content,depth+0.1,d.textMode==='cut'?-.05:d.thickness-depth);
       backing=own(backing.subtract(cut));
     }
-    solids.push({solid:backing,color:d.baseColor,name:'Base'});
-    if(d.textMode==='raised'||flush) {
+    if(!direct)solids.push({solid:backing,color:d.baseColor,name:'Base'});
+    if(!direct&&(d.textMode==='raised'||flush)) {
       let z=faceBottom;
       if(!flush&&d.layer!=='none') {
         const bg=own(offset(surface,d.padding*.5).intersect(base));
@@ -199,6 +213,10 @@ export function buildDesign(api: ManifoldToplevel, input: Design, fontBytes: Arr
           solids.push({solid:face,color:r.color,name:r.name});
           // Use the original backing for clipping adjacent colored faces.
           solids[0].solid=own(solids[0].solid.subtract(recess));
+        }else if(r.height===0){
+          const face=own(extrude(area,.4,d.thickness-.4).intersect(backing));
+          solids.push({solid:face,color:r.color,name:r.name});
+          solids[0].solid=own(solids[0].solid.subtract(face));
         }else solids.push({solid:rounded(area,r.height??d.relief,z,Math.min(d.radius,.2)),color:r.color,name:r.name});
       }
       backing=solids[0].solid;
@@ -233,11 +251,39 @@ export function buildDesign(api: ManifoldToplevel, input: Design, fontBytes: Arr
       warnings.push(`Kit sem AMS: ${kitPieces.length} peças. Folga lateral de ${d.clearance} mm; teste o encaixe antes da produção.`);
       if(tiny)warnings.push(`${tiny} detalhes pequenos sem encaixe: montar com cola. Amplie o logo para facilitar a impressão.`);
     }
+    if(!direct&&d.holderColor&&d.holder!=='none'){
+      if(d.manufacturing==='kit')warnings.push('No kit sem AMS, a argola faz parte da base e usa a cor da base.');
+      else {
+        const mount=extrude(own(base.subtract(bodyBeforeHolder)),d.thickness);
+        const colored=own(solids[0].solid.intersect(mount));
+        solids[0].solid=own(solids[0].solid.subtract(colored));
+        if(!colored.isEmpty())solids.push({solid:colored,color:d.holderColor,name:'Argola'});
+      }
+    }
+    let nfc:BuildResult['nfc'];
+    if(d.nfcEnabled){
+      if(d.manufacturing==='kit')throw Error('A cavidade NFC requer o modo peça única; os encaixes do kit ocupam o interior da base.');
+      const lh=d.nfcLayerHeight, first=d.nfcFirstLayer;
+      const {bottom,top,firstOpenLayer,firstCoverLayer}=nfcLayout(d);
+      // Test the complete protective envelope against the actual assembled solid,
+      // including SVG holes, engravings and varying region heights.
+      const footprint=poly([nfcPoints(nfcLayout(d))]);
+      const envelope=extrude(offset(footprint,1.2),top+.6);
+      const assembled=own(M.union(solids.map(p=>p.solid)));
+      const outer=offset(footprint,1.2);
+      const lateral=own(outer.subtract(own(assembled.project()))).area()>.001;
+      if(lateral)throw Error(`NFC fora do contorno ou sobre um recorte: o contorno externo da referência precisa ficar inteiramente dentro da peça. São necessários ${d.nfcShape==='round'?(d.nfcDiameter+2.8).toFixed(1):`${(d.nfcWidth+2.8).toFixed(1)} × ${(d.nfcHeight+2.8).toFixed(1)}`} mm livres, incluindo a parede. Use Vista superior e ajuste X/Y, reduza o diâmetro do chip ou amplie o logo/base.`);
+      if(own(envelope.subtract(assembled)).volume()>.001)throw Error(`NFC sem espessura suficiente nesta região: precisa de pelo menos ${(top+.6).toFixed(2)} mm contínuos desde a mesa, incluindo fundo e cobertura de 0,6 mm. Aumente a espessura mínima da peça, reduza a espessura do chip/fundo ou mova o NFC para uma região mais espessa. Rebaixos e vazados também reduzem o espaço disponível.`);
+      const cavity=extrude(footprint,top-bottom,bottom);
+      for(const part of solids)part.solid=own(part.solid.subtract(cavity));
+      const instructions=`NFC: a cavidade abre na camada ${firstOpenLayer} e começa a fechar na camada ${firstCoverLayer}. Pause após a camada ${firstCoverLayer-1}, antes da ${firstCoverLayer}, para inserir o chip. Fundo Z ${bottom.toFixed(2)} mm; teto Z ${top.toFixed(2)} mm. Cálculo para primeira camada ${first} mm e demais ${lh} mm. Configure a pausa manualmente no fatiador; use camadas fixas e não redimensione o modelo.`;
+      nfc={firstOpenLayer,firstCoverLayer,bottom,top,instructions};warnings.unshift(instructions);
+    }
     let solid=own(own(M.union(solids.map(p=>p.solid))).simplify(0.00001));
     if(solid.status()!=='NoError'||solid.isEmpty())throw Error('A geometria não pôde ser fechada. Ajuste o desenho.');
-    const shells=solid.decompose().map(own),components=shells.filter(p=>p.volume()>1e-7);
-    if(components.length!==shells.length)solid=own(M.union(components));
-    const disconnected=components.length;
+    const shells=solid.decompose().map(own),components=shells.filter(p=>Math.abs(p.volume())>1e-7);
+    if(components.length!==shells.length)solid=own(M.compose(components));
+    const disconnected=components.filter(p=>p.volume()>1e-7).length;
 
     if(disconnected>1&&d.manufacturing!=='kit')warnings.push(`${disconnected} partes desconectadas. Ajuste o corte ou a base antes de imprimir.`);
     if(d.textMode==='cut')warnings.push('Corte vazado pode soltar os centros de letras como A, B e O. Confira as ilhas no fatiador.');
@@ -251,6 +297,6 @@ export function buildDesign(api: ManifoldToplevel, input: Design, fontBytes: Arr
       const b=printable.boundingBox();printable=own(printable.translate([-b.min[0],-b.min[1],-b.min[2]]));
       return {...toMesh(printable),name:p.name,color:p.color,connector:p.connector};
     }),clearance:d.clearance,depth:d.socketDepth,shoulder:d.kitShoulder}:undefined;
-    return {parts:solids.filter(p=>!p.solid.isEmpty()).map(p=>({...toMesh(p.solid),color:p.color,name:p.name})),solid:toMesh(solid),size,volume:solid.volume(),triangles:solid.numTri(),components:disconnected,warnings,kit};
+    return {parts:solids.filter(p=>!p.solid.isEmpty()).map(p=>({...toMesh(p.solid),color:p.color,name:p.name})),solid:toMesh(solid),size,volume:solid.volume(),triangles:solid.numTri(),components:disconnected,warnings,kit,nfc};
   } finally {for(const item of [...owned].reverse())item.delete();}
 }
